@@ -101,6 +101,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
 
+    private static final String HUE_PACKAGE = "com.superthomaslab.hueessentials";
+    private static final String HUE_MAIN = "com.superthomaslab.hueessentials.MainActivity";
+    private static final String SYNC_HELPER = "com.artdream.huesync";
+    private static final String SYNC_TOGGLE = "com.artdream.huesync.TOGGLE";
+    private static final String SYNC_QUERY = "com.artdream.huesync.QUERY";
+    private static final String SYNC_STATE = "com.artdream.huesync.STATE";
+
     private static final int LAUNCHER_SETTINGS_REQUEST = 42;
     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
     static final String ACTION_LAUNCHER_SETTINGS = "com.gathin.tvhome.action.LAUNCHER_SETTINGS";
@@ -184,6 +191,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private TextView greeting;
     private View clockBlock;
     private View btnInputs;
+    private View btnSync;
+    private boolean syncRunning;
+    /** The helper app tells us when a press changed the sync, and answers a query when Home comes up. */
+    private final BroadcastReceiver syncStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            setSyncRunning(intent.getBooleanExtra("running", false));
+        }
+    };
     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
     private boolean showInputsPill = true;
     private TextView btnWifi;
@@ -820,6 +836,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
 
         btnInputs = findViewById(R.id.btnInputs);
+        btnSync = findViewById(R.id.btnSync);
         View btnSettings = findViewById(R.id.btnSettings);
         btnInputs.setOnClickListener(v -> showInputs());
         btnWifi.setOnClickListener(v -> openNetworkPill());
@@ -838,6 +855,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
             else open(systemIntent(Settings.ACTION_SETTINGS));
         });
+        setupSyncPill();
         btnReorder = findViewById(R.id.btnReorder);
         btnReorder.setOnClickListener(v -> toggleReorder());
         btnReorder.setVisibility(cfg.reorderButton ? View.VISIBLE : View.GONE);
@@ -920,9 +938,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnSettings.setOnKeyListener(pillKeys);
         btnReorder.setOnKeyListener(pillKeys);
         btnLibraryTop.setOnKeyListener(pillKeys);
+        btnSync.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
         if (advancedEffects) {
-            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
+            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSync, btnSettings));
             pills.addAll(topAppButtons);
             for (View button : pills) {
                 button.setOnFocusChangeListener((view, focused) -> view.animate()
@@ -947,6 +966,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             registerReceiver(packageReceiver, packageFilter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(packageReceiver, packageFilter);
+        }
+        if (btnSync != null && btnSync.getVisibility() == View.VISIBLE) {
+            registerReceiver(syncStateReceiver, new IntentFilter(SYNC_STATE));
+            sendBroadcast(new Intent(SYNC_QUERY).setPackage(SYNC_HELPER));
         }
         if (openOnStartOnWake) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1392,6 +1415,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         cancelHoldOk();
         if (gameDay != null) gameDay.shutdown();
         unregisterReceiver(packageReceiver);
+        if (btnSync != null && btnSync.getVisibility() == View.VISIBLE) unregisterReceiver(syncStateReceiver);
         if (openOnStartOnWake) unregisterReceiver(wakeReceiver);
         wallpaperPlayer.close();
         ConnectivityManager cm = getApplicationContext().getSystemService(ConnectivityManager.class);   // as registered
@@ -2567,6 +2591,54 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     /** The first top-bar button after Inputs that is shown, in bar order (top_bar_apps, the network pill, ...); Settings is always there. */
+    /**
+     * The Sync chip starts or stops the Hue Essentials light sync. It is only shown when the helper app is
+     * installed: that app holds the accessibility service that presses the buttons, and this launcher never
+     * gets a new permission for it. Without that app the chip is GONE and the bar looks as it always did.
+     */
+    private void setupSyncPill() {
+        if (btnSync == null) {
+            return;
+        }
+        if (!isPackageInstalled(SYNC_HELPER)) {
+            btnSync.setVisibility(View.GONE);
+            return;
+        }
+        btnSync.setVisibility(View.VISIBLE);
+        btnSync.setOnClickListener(v -> toggleHueSync());
+    }
+
+    private boolean isPackageInstalled(String packageName) {
+        try {
+            getPackageManager().getPackageInfo(packageName, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** Arrows while the sync is off, a stop square while it runs; the helper app reports which. */
+    private void setSyncRunning(boolean running) {
+        syncRunning = running;
+        if (!(btnSync instanceof TextView)) return;
+        TextView pill = (TextView) btnSync;
+        pill.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                running ? R.drawable.ic_stop_pill : R.drawable.ic_sync_pill, 0, 0, 0);
+        pill.setCompoundDrawableTintList(running
+                ? ColorStateList.valueOf(0xFF7BD15A) : null);
+    }
+
+    /** Hue Essentials has to come up from a foreground app, so the launcher starts it and the helper clicks. */
+    private void toggleHueSync() {
+        try {
+            startActivity(new Intent().setComponent(new ComponentName(HUE_PACKAGE, HUE_MAIN)));
+        } catch (RuntimeException e) {
+            // Hue Essentials missing although the helper is there: nothing to drive, say so quietly.
+            return;
+        }
+        sendBroadcast(new Intent(SYNC_TOGGLE).setPackage(SYNC_HELPER));
+    }
+
     private View firstTopButton() {
         ViewGroup bar = findViewById(R.id.topButtons);
         // The Hebrew layout (layout-iw) lists the bar mirrored, Settings first and Inputs last, so bar order

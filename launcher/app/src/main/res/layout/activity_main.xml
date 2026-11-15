@@ -373,6 +373,16 @@
                     android:drawableStart="@drawable/ic_apps_pill"
                     android:nextFocusDown="@+id/grid" />
 
+                <!-- Starts or stops the light sync in Hue Essentials. Shown only when the helper app
+                     (com.artdream.huesync) is installed, so it is off on every other TV. -->
+                <TextView
+                    android:id="@+id/btnSync"
+                    style="@style/TopButton"
+                    android:text="@string/sync"
+                    android:drawableStart="@drawable/ic_sync_pill"
+                    android:visibility="gone"
+                    android:nextFocusDown="@+id/grid" />
+
                 <TextView
                     android:id="@+id/btnSettings"
                     style="@style/TopButton"
